@@ -1,0 +1,7 @@
+spring:
+  application:
+    name: RSocketServer
+  rsocket:
+    server:
+      port: 7001
+      transport: tcp
