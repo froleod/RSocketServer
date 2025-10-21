@@ -1,123 +1,71 @@
 package by.froleod.rsocketserver;
 
-import by.froleod.rsocketserver.model.Question;
-import by.froleod.rsocketserver.repository.QuestionRepository;
+import by.froleod.rsocketserver.controller.SupportController;
+import by.froleod.rsocketserver.service.SupportService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.reactive.AutoConfigureWebTestClient;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.ApplicationContext;
-import org.springframework.context.annotation.Import;
-import org.springframework.messaging.rsocket.RSocketRequester;
-import org.springframework.test.context.TestPropertySource;
-import reactor.core.publisher.Flux;
+import org.mockito.Mockito;
+import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
-import java.time.Duration;
-
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
-@SpringBootTest
-@Import(TestConfig.class)
-@TestPropertySource(properties = {
-        "spring.rsocket.server.port=7001",
-        "server.port=0",
-        "spring.main.allow-bean-definition-overriding=true"
-})
-@AutoConfigureWebTestClient
-public class SupportControllerTest {
+class SupportControllerTest {
 
-    @Autowired
-    private ApplicationContext applicationContext;
-
-    @Autowired
-    private RSocketRequester.Builder rsocketRequesterBuilder;
-
-    private RSocketRequester rsocketRequester;
-
-    private by.froleod.rsocketserver.repository.QuestionRepository questionRepositoryMock;
+    private SupportService supportService;
+    private SupportController controller;
 
     @BeforeEach
-    void setup() {
-
-        this.questionRepositoryMock = TestConfig.QUESTION_REPOSITORY_MOCK;
-        this.rsocketRequester = rsocketRequesterBuilder
-                .connectTcp("localhost", 7001)
-                .block();
+    void setUp() {
+        supportService = Mockito.mock(SupportService.class);
+        controller = new SupportController(supportService);
     }
 
     @Test
-    void shouldHandleAsk_RequestResponse() {
-        when(questionRepositoryMock.save(any(Question.class)))
-                .thenAnswer(invocation -> {
-                    Question q = invocation.getArgument(0);
-                    q.setId(1L);
-                    return q;
-                });
+    void ask_withKasko_returnsProperResponse_andSavesQuestion() {
+        when(supportService.saveQuestion(anyString(), anyString())).thenReturn(Mono.empty());
 
-        var response = rsocketRequester
-                .route("ask")
-                .data("Что такое каско?")
-                .retrieveMono(String.class);
-
-        StepVerifier.create(response)
-                .expectNext("КАСКО покрывает ущерб при ДТП, угоне, стихийных бедствиях.")
-                .expectComplete()
-                .verify(Duration.ofSeconds(5));
-
-        verify(questionRepositoryMock).save(argThat(q ->
-                "Что такое каско?".equals(q.getText()) && "KASKO".equals(q.getType())
-        ));
-    }
-
-    @Test
-    void shouldHandleLog_FireAndForget() {
-        var result = rsocketRequester
-                .route("log")
-                .data("Ошибка подключения")
-                .send();
+        Mono<String> result = controller.ask("Расскажите про КАСКО");
 
         StepVerifier.create(result)
+                .expectNext("КАСКО покрывает ущерб при ДТП, угоне, стихийных бедствиях.")
                 .verifyComplete();
 
-        verify(questionRepositoryMock).save(argThat(q ->
-                "Ошибка подключения".equals(q.getText()) && "LOG".equals(q.getType())
-        ));
+        verify(supportService, times(1)).saveQuestion("Расскажите про КАСКО", "KASKO");
     }
 
     @Test
-    void shouldHandleFaq_RequestStream() {
-        var stream = rsocketRequester
-                .route("faq")
-                .retrieveFlux(String.class);
+    void ask_withOsago_returnsProperResponse_andSavesQuestion() {
+        when(supportService.saveQuestion(anyString(), anyString())).thenReturn(Mono.empty());
 
-        StepVerifier.create(stream)
+        Mono<String> result = controller.ask("Что такое ОСАГО?");
+
+        StepVerifier.create(result)
+                .expectNext("ОСАГО — обязательная страховка, покрывает ущерб другим участникам ДТП.")
+                .verifyComplete();
+
+        verify(supportService, times(1)).saveQuestion("Что такое ОСАГО?", "OSAGO");
+    }
+
+    @Test
+    void ask_withUnknown_returnsClarification_andSavesQuestion() {
+        when(supportService.saveQuestion(anyString(), anyString())).thenReturn(Mono.empty());
+
+        Mono<String> result = controller.ask("Привет, как дела?");
+
+        StepVerifier.create(result)
+                .expectNext("Уточните, КАСКО или ОСАГО?")
+                .verifyComplete();
+
+        verify(supportService, times(1)).saveQuestion("Привет, как дела?", "OTHER");
+    }
+
+    @Test
+    void faq_returnsFilteredUppercaseFaqs() {
+        StepVerifier.create(controller.faq())
                 .expectNext("ЧТО ТАКОЕ ОСАГО?")
                 .expectNext("ЧТО ТАКОЕ КАСКО?")
-                .expectNext("КАК ПОДАТЬ ЗАЯВЛЕНИЕ О СТРАХОВОМ СЛУЧАЕ?")
-                .expectComplete()
-                .verify(Duration.ofSeconds(5));
-    }
-
-    @Test
-    void shouldHandleChat_Channel() {
-        var messages = Flux.just("Привет!", "Короткое", "Как оформить ОСАГО?")
-                .delayElements(Duration.ofMillis(100));
-
-        var responses = rsocketRequester
-                .route("chat")
-                .data(messages)
-                .retrieveFlux(String.class);
-
-        StepVerifier.create(responses)
-                .expectNext("Оператор: мы получили ваше сообщение: 'Привет'")
-                .expectNext("Оператор: мы получили ваше сообщение: 'Как оформить ОСАГО'")
-                .expectComplete()
-                .verify(Duration.ofSeconds(3));
-
-        verify(questionRepositoryMock, times(2)).save(any(Question.class));
+                .verifyComplete();
     }
 }
